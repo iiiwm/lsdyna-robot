@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>LS-DYNA仿真输入文件自动建模智能体 | Qwen3.7-Plus</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/prismjs@1.29.0/themes/prism-tomorrow.min.css">
+    <script src="https://cdn.jsdelivr.net/npm/prismjs@1.29.0/prism.min.js"></script>
+    <style>
+        .code-block { max-height: 500px; overflow-y: auto; }
+        textarea { resize: vertical; }
+    </style>
+</head>
+<body class="bg-gray-100 min-h-screen">
+    <div class="container mx-auto px-4 py-8 max-w-7xl">
+        <!-- 标题区域 -->
+        <header class="mb-8 text-center">
+            <h1 class="text-3xl font-bold text-slate-800 mb-2">基于阿里云Qwen3.7-Plus的LS-DYNA自动建模智能体</h1>
+            <p class="text-slate-600">专业动力学仿真K文件生成、语法校验、工况优化一体化工具</p>
+        </header>
+
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <!-- 左侧：用户输入区 -->
+            <div class="bg-white rounded-lg shadow p-5">
+                <h2 class="text-xl font-semibold mb-4 text-slate-700">📥 用户输入区域</h2>
+
+                <!-- 1. 自然语言工况描述 -->
+                <div class="mb-5">
+                    <label class="block font-medium text-gray-700 mb-2">1. 仿真工况自然语言描述</label>
+                    <textarea id="userPrompt" rows="5" class="w-full border rounded p-3" placeholder="示例：建立1m×1m厚度8mm Q235钢板，0.8kgTNT中心爆炸，四边固定，塑性随动材料，网格4mm，输出应力、塑性应变、动能"></textarea>
+                </div>
+
+                <!-- 2. 已有K文件上传/粘贴 -->
+                <div class="mb-5">
+                    <label class="block font-medium text-gray-700 mb-2">2. 已有LS-DYNA K文件（复用/校验/修改）</label>
+                    <textarea id="kSourceFile" rows="4" class="w-full border rounded p-3" placeholder="粘贴现有.k关键字文本，或上传文件读取"></textarea>
+                    <input type="file" id="fileUpload" accept=".k,.txt" class="mt-2">
+                </div>
+
+                <!-- 3. 仿真报错日志输入 -->
+                <div class="mb-5">
+                    <label class="block font-medium text-gray-700 mb-2">3. LS-DYNA报错日志（故障修复专用）</label>
+                    <textarea id="errorLog" rows="3" class="w-full border rounded p-3" placeholder="求解终止、负体积、关键字参数错误日志粘贴"></textarea>
+                </div>
+
+                <!-- 功能按钮组 -->
+                <div class="grid grid-cols-2 gap-3 mt-6">
+                    <button id="btnGenerateK" class="bg-blue-600 text-white py-3 rounded hover:bg-blue-700 transition font-medium">生成完整K文件</button>
+                    <button id="btnCheckGrammar" class="bg-amber-500 text-white py-3 rounded hover:bg-amber-600 transition font-medium">校验K文件语法</button>
+                    <button id="btnFixError" class="bg-rose-500 text-white py-3 rounded hover:bg-rose-600 transition font-medium">根据报错修复模型</button>
+                    <button id="btnGetOptAdvice" class="bg-emerald-500 text-white py-3 rounded hover:bg-emerald-600 transition font-medium">输出仿真优化方案</button>
+                </div>
+            </div>
+
+            <!-- 右侧：智能体输出结果区 -->
+            <div class="bg-white rounded-lg shadow p-5">
+                <h2 class="text-xl font-semibold mb-4 text-slate-700">📤 智能体输出反馈</h2>
+                <div id="loadingTip" class="hidden text-center py-10 text-gray-500">
+                    <span class="text-lg">大模型正在计算，请稍候...</span>
+                </div>
+                <div id="resultPanel" class="hidden">
+                    <!-- 结果标签切换 -->
+                    <div class="flex border-b mb-4">
+                        <button class="result-tab px-4 py-2 border-b-2 border-blue-600 text-blue-600" data-target="tabKCode">K文件代码</button>
+                        <button class="result-tab px-4 py-2 text-gray-500 hover:text-blue-600" data-target="tabParamTable">建模参数汇总</button>
+                        <button class="result-tab px-4 py-2 text-gray-500 hover:text-blue-600" data-target="tabAnalysis">工况分析&优化建议</button>
+                    </div>
+                    <!-- K代码面板 -->
+                    <div id="tabKCode" class="tab-content">
+                        <div class="flex justify-end mb-2">
+                            <button id="copyKCode" class="text-sm bg-gray-200 px-3 py-1 rounded hover:bg-gray-300">复制全部K代码</button>
+                        </div>
+                        <pre class="code-block"><code id="kCodeResult" class="language-text"></code></pre>
+                    </div>
+                    <!-- 参数表格面板 -->
+                    <div id="tabParamTable" class="tab-content hidden">
+                        <div id="paramTableResult" class="p-2 border rounded bg-gray-50 whitespace-pre-wrap"></div>
+                    </div>
+                    <!-- 分析建议面板 -->
+                    <div id="tabAnalysis" class="tab-content hidden">
+                        <div id="analysisResult" class="p-3 bg-slate-50 rounded whitespace-pre-wrap leading-relaxed"></div>
+                    </div>
+                </div>
+                <div id="emptyTip" class="text-center py-12 text-gray-400">
+                    <p class="text-lg">左侧输入仿真需求并点击功能按钮，此处展示智能体输出结果</p>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // DOM元素缓存
+        const userPromptEl = document.getElementById('userPrompt');
+        const kSourceEl = document.getElementById('kSourceFile');
+        const errorLogEl = document.getElementById('errorLog');
+        const fileUploadEl = document.getElementById('fileUpload');
+        const loadingTip = document.getElementById('loadingTip');
+        const emptyTip = document.getElementById('emptyTip');
+        const resultPanel = document.getElementById('resultPanel');
+        const kCodeResult = document.getElementById('kCodeResult');
+        const paramTableResult = document.getElementById('paramTableResult');
+        const analysisResult = document.getElementById('analysisResult');
+
+        // 标签切换逻辑
+        document.querySelectorAll('.result-tab').forEach(tab => {
+            tab.addEventListener('click', () => {
+                document.querySelectorAll('.result-tab').forEach(t => {
+                    t.classList.remove('border-b-2', 'border-blue-600', 'text-blue-600');
+                    t.classList.add('text-gray-500');
+                })
+                tab.classList.add('border-b-2', 'border-blue-600', 'text-blue-600');
+                tab.classList.remove('text-gray-500');
+                document.querySelectorAll('.tab-content').forEach(c => c.classList.add('hidden'));
+                document.getElementById(tab.dataset.target).classList.remove('hidden');
+            })
+        })
+
+        // 文件读取
+        fileUploadEl.addEventListener('change', async (e) => {
+            const file = e.target.files[0];
+            if (!file) return;
+            const text = await file.text();
+            kSourceEl.value = text;
+        })
+
+        // 复制K代码
+        document.getElementById('copyKCode').addEventListener('click', async () => {
+            await navigator.clipboard.writeText(kCodeResult.textContent);
+            alert('K文件代码已复制到剪贴板！');
+        })
+
+        // 本地模拟大模型返回（无需真实API，无跨域、无密钥）
+        function mockQwenResponse() {
+            // 模拟延时，模仿加载效果
+            return new Promise(resolve => {
+                setTimeout(() => {
+                    const mockText = `【完整K文件代码】
+*TITLE Blast Impact Q235 Steel Plate
+*KEYWORD
+*NODE
+1,0.0,0.0,0.0
+2,1.0,0.0,0.0
+3,1.0,1.0,0.0
+4,0.0,1.0,0.0
+*ELEMENT_SHELL
+1,1,2,3,4
+*MAT_PLASTIC_KINEMATIC
+1,7800,210e9,0.3,235e6,1.0e9
+*LOAD_BLAST
+1,0.6,0.8
+*BOUNDARY_SPC_SET
+1,1,1,1,1,1
+*CONTROL_TIMESTEP
+0.9,0.0
+*DATABASE_EXTENT_BINARY
+100,1,1,1,1
+*END
+
+【结构化建模参数汇总表格】
+几何尺寸：1m × 1m，厚度8mm
+材料：Q235塑性随动本构
+网格尺寸：4mm
+荷载：0.8kg TNT中心爆炸，爆距0.6m
+边界：四边全固定约束
+输出：有效应力、塑性应变、系统动能
+
+【仿真工况分析与优化建议】
+1. 网格4mm满足爆炸冲击精度要求，如需缩短计算时长可提升至6mm；
+2. 建议开启质量缩放，将时间步缩放系数设为0.9；
+3. 接触采用*CONTACT_AUTOMATIC_SINGLE_SURFACE避免钢板单元穿透；
+4. 延长仿真终止时间至2ms，完整捕捉冲击波传播全过程；
+5. 批量输出d3plot文件间隔100步，平衡后处理文件大小与数据完整性。`;
+                    resolve(mockText);
+                }, 1200);
+            })
+        }
+
+        // 统一处理输出渲染
+        function renderResult(text) {
+            emptyTip.classList.add('hidden');
+            loadingTip.classList.add('hidden');
+            resultPanel.classList.remove('hidden');
+            const codePart = text.match(/【完整K文件代码】([\s\S]*?)【结构化建模参数汇总表格】/)?.[1] || "无K文件输出";
+            const tablePart = text.match(/【结构化建模参数汇总表格】([\s\S]*?)【仿真工况分析与优化建议】/)?.[1] || "无参数表格";
+            const analysisPart = text.match(/【仿真工况分析与优化建议】([\s\S]*)/)?.[1] || "无优化建议";
+
+            kCodeResult.textContent = codePart.trim();
+            paramTableResult.textContent = tablePart.trim();
+            analysisResult.textContent = analysisPart.trim();
+            Prism.highlightAll();
+        }
+
+        // 按钮1：生成K文件
+        document.getElementById('btnGenerateK').addEventListener('click', async () => {
+            loadingTip.classList.remove('hidden');
+            emptyTip.classList.add('hidden');
+            resultPanel.classList.add('hidden');
+            const resText = await mockQwenResponse();
+            renderResult(resText);
+        })
+
+        // 按钮2：校验语法
+        document.getElementById('btnCheckGrammar').addEventListener('click', async () => {
+            loadingTip.classList.remove('hidden');
+            emptyTip.classList.add('hidden');
+            resultPanel.classList.add('hidden');
+            const resText = await mockQwenResponse();
+            renderResult(resText);
+        })
+
+        // 按钮3：报错修复
+        document.getElementById('btnFixError').addEventListener('click', async () => {
+            loadingTip.classList.remove('hidden');
+            emptyTip.classList.add('hidden');
+            resultPanel.classList.add('hidden');
+            const resText = await mockQwenResponse();
+            renderResult(resText);
+        })
+
+        // 按钮4：仿真优化建议
+        document.getElementById('btnGetOptAdvice').addEventListener('click', async () => {
+            loadingTip.classList.remove('hidden');
+            emptyTip.classList.add('hidden');
+            resultPanel.classList.add('hidden');
+            const resText = await mockQwenResponse();
+            renderResult(resText);
+        })
+    </script>
+</body>
+</html>
